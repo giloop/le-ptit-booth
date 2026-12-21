@@ -6,12 +6,14 @@ import { PocketPrinter, WebBluetoothTransport } from '../vendor/pocketprinter589
 export const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent)
   || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
-// How the job is written to the printer. On iOS, CoreBluetooth can silently
-// drop a write without response when its queue is full, and a lost chunk
-// shifts every raster band after it. A write with response is confirmed by the
-// printer, so it can't get lost. print-test.html compares these on a real device.
+// How the job is written to the printer. With response, the printer confirms
+// each write before the next one: nothing gets lost and it is never flooded.
+// Without response, the job depends on the credits alone: seen on Windows, the
+// 'standard' profile had 23 writes out for 8 credits when the printer crashed and
+// switched itself off. On iOS, CoreBluetooth can also silently drop such writes.
+// print-test.html compares these on a real device.
 export const PRINT_PROFILES = {
-  standard: { label: 'Sans réponse, 180 octets (Android)', response: false, chunk: 180, gapMs: 0 },
+  standard: { label: 'Sans réponse, 180 octets (ancien réglage, peut planter)', response: false, chunk: 180, gapMs: 0 },
   response180: { label: 'Avec réponse, 180 octets', response: true, chunk: 180, gapMs: 0 },
   response100: { label: 'Avec réponse, 100 octets', response: true, chunk: 100, gapMs: 0 },
   response20: { label: 'Avec réponse, 20 octets', response: true, chunk: 20, gapMs: 0 },
@@ -20,8 +22,9 @@ export const PRINT_PROFILES = {
 };
 
 const PROFILE_KEY = 'pocketbooth.printProfile';
+const DEFAULT_PROFILE = 'response180';
 
-/** The profile picked in print-test.html, else the default for this device. */
+/** The profile picked in print-test.html, else the default. */
 function storedProfile() {
   try {
     const name = localStorage.getItem(PROFILE_KEY);
@@ -29,7 +32,7 @@ function storedProfile() {
   } catch {
     // Storage disabled: use the default.
   }
-  return isIOS() ? 'response180' : 'standard';
+  return DEFAULT_PROFILE;
 }
 
 export function saveProfile(name) {
@@ -160,7 +163,9 @@ export class BoothPrinter {
       onInfo: () => this.onStatus(this.status),
       onProgress: (fraction) => this.onProgress(fraction),
       onResponse: (response) => {
-        if (response.kind === 'credit') this.transport.stats.creditFrames += 1;
+        if (response.kind !== 'credit') return;
+        this.transport.stats.creditFrames += 1;
+        this.job?.progress();
       },
       onDisconnect: () => {
         // `name` is already cleared when we asked for the disconnection.
@@ -205,7 +210,9 @@ export class BoothPrinter {
       if (!job) return write(bytes);
       if (job.error) throw job.error;
       await job.guard(write(bytes));
-      job.progress();
+      // A frozen printer can still confirm writes: once it has sent credits,
+      // only new ones prove that it is working.
+      if (this.stats.creditFrames === 0) job.progress();
     };
   }
 

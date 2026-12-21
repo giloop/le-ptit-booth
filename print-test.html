@@ -22,6 +22,7 @@
     .profile.active { border-color: var(--accent); }
     .profile .actions { display: flex; gap: 8px; flex-wrap: wrap; }
     .profile .actions button { flex: 1 1 130px; }
+    #status.error { color: var(--danger); }
     .result { font-size: 13px; color: var(--dim); overflow-wrap: anywhere; }
     .result.error { color: var(--danger); }
     pre { margin: 0; padding: 10px; max-height: 260px; overflow: auto; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -58,7 +59,24 @@
       $('log').scrollTop = $('log').scrollHeight;
     }
 
+    /** Under the button as well as in the log, which is off screen on a phone. */
+    function connectionMessage(message, { error = false } = {}) {
+      $('status').textContent = message;
+      $('status').classList.toggle('error', error);
+      log(message);
+    }
+
+    function unsupportedMessage() {
+      if (!window.isSecureContext) {
+        return `Bluetooth indisponible : cette adresse (${location.origin}) n'est pas sécurisée. Ouvrez la page en https.`;
+      }
+      return isIOS()
+        ? 'Bluetooth indisponible : ouvrez la page dans Safari, avec l’extension beacio activée et autorisée pour ce site, puis rechargez.'
+        : 'Bluetooth indisponible dans ce navigateur : utilisez Chrome ou Edge.';
+    }
+
     function showStatus(status) {
+      $('status').classList.remove('error');
       $('status').textContent = status.connected
         ? `Connectée : ${status.name ?? 'imprimante'}${status.battery ? `, batterie ${status.battery} %` : ''}.`
         : 'Non connectée.';
@@ -159,16 +177,18 @@
 
     $('connect').addEventListener('click', async () => {
       if (!BoothPrinter.isSupported) {
-        log('Bluetooth indisponible dans ce navigateur (sur iPhone : Safari avec beacio activé pour ce site).');
+        connectionMessage(unsupportedMessage(), { error: true });
         return;
       }
+      $('connect').disabled = true;
+      connectionMessage('Connexion…');
       try {
         const device = await printer.connect();
-        const { properties } = printer.transport.writeCharacteristic;
+        const properties = printer.transport.writeCharacteristic?.properties;
         log(`Connecté : ${device.name}`);
         log(`Écriture avec réponse : ${properties?.write}, sans réponse : ${properties?.writeWithoutResponse}`);
       } catch (error) {
-        log(`Connexion impossible : ${error?.name ?? ''} ${error?.message ?? error}`);
+        connectionMessage(`Connexion impossible : ${error?.name ?? ''} ${error?.message ?? error}`, { error: true });
       }
       refresh();
     });
@@ -185,6 +205,7 @@
 
     log(navigator.userAgent);
     log(`iOS : ${isIOS()}, réglage actuel : ${saved}`);
+    log(`Adresse sécurisée : ${window.isSecureContext}, Bluetooth : ${BoothPrinter.isSupported}`);
     refresh();
   </script>
 </body>
