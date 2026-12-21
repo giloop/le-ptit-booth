@@ -58,7 +58,10 @@ then open `http://localhost:3000` on the phone.
 | [js/app.js](js/app.js) | Screens and flow: camera → processing → preview → printing |
 | [js/camera.js](js/camera.js) | Camera stream, 3:4 capture (mirrored for the front camera) |
 | [js/matting.js](js/matting.js) | MediaPipe selfie segmenters (fast or multiclass), loaded from `models/` |
+| [js/faces.js](js/faces.js) | MediaPipe face detector (BlazeFace): face-and-hair regions where the Delaunay mesh gathers its points |
+| [js/sketch.js](js/sketch.js) | *Croquis* rendering: line art by the [Informative Drawings](https://github.com/carolineec/informative-drawings) model, run with onnxruntime-web (WebGPU, else CPU) |
 | [js/ticket.js](js/ticket.js) | Ticket layout: auto-levels on the people only, sharpening, Atkinson/Floyd-Steinberg dithering, crisp banner text, 384-dot 1-bit bitmap |
+| [js/plotter.js](js/plotter.js) | Plotter-style renderings after [plotterfun](https://github.com/mitxela/plotterfun): Delaunay, spiral, halftone, longwave. Their parameters are in `plotterParams` in [js/settings.js](js/settings.js), not in the settings sheet |
 | [js/printer.js](js/printer.js) | Wrapper around `PocketPrinter` (Web Bluetooth) |
 | [sw.js](sw.js) | Offline cache |
 
@@ -69,8 +72,19 @@ Vendored dependencies:
   send `.mjs` without a JavaScript MIME type) and the SIMD WASM files from `wasm/`.
 - `vendor/pocketprinter5890/`: compiled from the repository's `web/` folder
   (MIT). The library isn't published on npm.
+- `vendor/onnxruntime-web/`: `onnxruntime-web` 1.20.1 (MIT), WebGPU build:
+  `ort.webgpu.min.mjs` and `ort-wasm-simd-threaded.jsep.mjs` (both renamed
+  `.esm.js`, for the same MIME reason) and `ort-wasm-simd-threaded.jsep.wasm`
+  (22 MB, cached on first use of the sketch).
+- `models/informative-drawings/model.onnx` (17 MB): the line-art model of
+  [Informative Drawings](https://github.com/carolineec/informative-drawings)
+  (Caroline Chan, MIT), converted to ONNX by
+  [image-to-line-art-js](https://github.com/josephrocca/image-to-line-art-js)
+  (josephrocca, MIT), from `huggingface.co/rocca/informative-drawings-line-art-onnx`.
+  Cached on first use, not at install.
 - `models/mediapipe/`, from `storage.googleapis.com/mediapipe-models/image_segmenter/`:
   - `selfie_segmenter.tflite` (float16, 250 KB), the default.
+  - `blaze_face_short_range.tflite` (230 KB), from `face_detector/`.
   - `selfie_multiclass_256x256.tflite` (float32, 16 MB): six classes
     including hair, so hair is cut out more precisely. Chosen in the settings
     (*Modèle de détourage*). It is cached for offline use the first time it

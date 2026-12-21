@@ -1,8 +1,10 @@
 import { Camera } from './camera.js';
+import { detectFaces, loadFaceDetector } from './faces.js';
 import { loadModel, removeBackground } from './matting.js';
+import { drawLines, isSketchModelLoaded, loadSketchModel } from './sketch.js';
 import { composeTicket } from './ticket.js';
-import { BoothPrinter } from './printer.js';
-import { loadSettings, saveSettings, bindSettingsForm } from './settings.js';
+import { BoothPrinter, isIOS } from './printer.js';
+import { loadSettings, saveSettings, bindSettingsForm, plotterParams } from './settings.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -14,6 +16,7 @@ let modelReady = false;
 let cameraReady = false;
 let counting = false;
 let lastCutout = null;
+let lastFaces = [];
 let lastTicket = null;
 
 // ---------- UI helpers
@@ -40,19 +43,30 @@ function refreshShutter() {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// iPadOS reports itself as a Mac, hence the touch check.
-const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent)
-  || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-
 /** Shows the reprint question; resolves to true when the guest says yes. */
 function askReprint() {
   const dialog = $('reprint');
   dialog.returnValue = '';
+  $('reprint-density').value = settings.density;
+  showDensityText();
   dialog.showModal();
   return new Promise((resolve) => {
     dialog.addEventListener('close', () => resolve(dialog.returnValue === 'yes'), { once: true });
   });
 }
+
+function showDensityText() {
+  const slider = $('reprint-density');
+  slider.setAttribute('aria-valuetext', ['Clair', 'Moyen', 'Foncé'][slider.value]);
+}
+
+// Same setting as "Densité d'impression" in the settings sheet.
+$('reprint-density').addEventListener('input', (event) => {
+  settings.density = Number(event.target.value);
+  $('settings-form').elements.density.value = settings.density;
+  showDensityText();
+  saveSettings(settings);
+});
 
 /** Saves the ticket preview to the device's Downloads folder. */
 function downloadTicket(canvas) {
@@ -210,7 +224,8 @@ async function takePhoto() {
     await sleep(50); // let the spinner paint before the heavy work
 
     lastCutout = settings.removeBackground ? await removeBackground(frame) : frame;
-    renderTicket();
+    lastFaces = await detectFaces(frame);
+    await renderTicket();
     setState('preview');
     if (settings.removeBackground && lastTicket.foreground < 0.02) {
       toast('Aucune personne détectée… on reprend ?', { error: true, duration: 4000 });
@@ -226,13 +241,49 @@ async function takePhoto() {
   }
 }
 
-function renderTicket() {
+async function renderTicket() {
   if (!lastCutout) return;
-  lastTicket = composeTicket(lastCutout, settings);
-  const canvas = $('ticket-canvas');
-  canvas.width = lastTicket.preview.width;
-  canvas.height = lastTicket.preview.height;
-  canvas.getContext('2d').drawImage(lastTicket.preview, 0, 0);
+  let lines = null;
+  if (settings.dither === 'sketch') {
+    // Only seen while processing: the first sketch downloads the model.
+    $('busy-text').textContent = isSketchModelLoaded() ? 'Croquis en cours…' : 'Chargement du croquis…';
+    lines = await drawLines(lastCutout, plotterParams.sketch.resolution);
+  }
+  const ticket = composeTicket(lastCutout, settings, { faces: lastFaces, lines });
+  lastTicket = ticket;
+  return new Promise((resolve) => {
+    ticket.preview.toBlob((blob) => {
+      // Skip if a newer render started meanwhile.
+      if (blob && lastTicket === ticket) {
+        const img = $('ticket-img');
+        if (img.src.startsWith('blob:')) URL.revokeObjectURL(img.src);
+        img.src = URL.createObjectURL(blob);
+        // Show the preview once the image is there. Rejects if a newer render
+        // replaced it meanwhile, which is fine.
+        img.decode().catch(() => {}).then(resolve);
+        return;
+      }
+      resolve();
+    }, 'image/png');
+  });
+}
+
+function renderFailed(error) {
+  console.error(error);
+  toast(`Rendu impossible : ${error.message ?? error}`, { error: true, duration: 5000 });
+}
+
+/** The sketch takes a while (and a download the first time): show the spinner. */
+async function rerenderWithSpinner() {
+  setState('processing');
+  $('print-progress').hidden = true;
+  try {
+    await renderTicket();
+  } catch (error) {
+    renderFailed(error);
+  } finally {
+    setState('preview');
+  }
 }
 
 $('shutter').addEventListener('click', takePhoto);
@@ -304,7 +355,10 @@ bindSettingsForm($('settings-form'), settings, (name) => {
     return;
   }
   // Re-render the preview live when a print-related setting changes.
-  if (app.dataset.state === 'preview' && name !== 'countdown' && name !== 'density') renderTicket();
+  if (app.dataset.state === 'preview' && name !== 'countdown' && name !== 'density') {
+    if (name === 'dither' && settings.dither === 'sketch') rerenderWithSpinner();
+    else renderTicket().catch(renderFailed);
+  }
 });
 
 $('settings-btn').addEventListener('click', () => $('settings').showModal());
@@ -395,6 +449,9 @@ async function boot() {
 
   await cameraStarted;
   refreshShutter();
+  // Ready before the first photo; the Delaunay mesh gathers on the faces it finds.
+  loadFaceDetector();
+  if (settings.dither === 'sketch') loadSketchModel().catch((error) => console.warn('Sketch model unavailable', error));
   if (!printer.isConnected) $('status-line').textContent = 'Astuce : touchez « Connecter » pour appairer l’imprimante.';
 }
 

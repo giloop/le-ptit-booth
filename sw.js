@@ -4,7 +4,7 @@
 // App files: network first (updates show up on reload), cache as fallback.
 // Heavy files (model, wasm, vendored libraries): cache first.
 
-const VERSION = 'v10';
+const VERSION = 'v15';
 const CACHE = `pocketbooth-${VERSION}`;
 
 const APP_FILES = [
@@ -13,9 +13,12 @@ const APP_FILES = [
   'css/style.css',
   'js/app.js',
   'js/camera.js',
+  'js/faces.js',
   'js/matting.js',
+  'js/plotter.js',
   'js/printer.js',
   'js/settings.js',
+  'js/sketch.js',
   'js/ticket.js',
   'manifest.webmanifest',
   'icons/icon.svg',
@@ -25,7 +28,11 @@ const HEAVY_FILES = [
   'vendor/mediapipe/vision_bundle.esm.js',
   'vendor/mediapipe/wasm/vision_wasm_internal.js',
   'vendor/mediapipe/wasm/vision_wasm_internal.wasm',
+  // The sketch's runtime loader; its 22 MB wasm and 17 MB model are cached on
+  // first use only, like the multiclass matting model.
+  'vendor/onnxruntime-web/ort.webgpu.esm.js',
   'models/mediapipe/selfie_segmenter.tflite',
+  'models/mediapipe/blaze_face_short_range.tflite',
   'vendor/pocketprinter5890/index.js',
   'vendor/pocketprinter5890/printer.js',
   'vendor/pocketprinter5890/demos.js',
@@ -50,7 +57,7 @@ const HEAVY_FILES = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE)
-      .then((cache) => cache.addAll([...APP_FILES, ...HEAVY_FILES]))
+      .then((cache) => cache.addAll([...APP_FILES, ...HEAVY_FILES].map((file) => new Request(file, { cache: 'reload' }))))
       .then(() => self.skipWaiting()),
   );
 });
@@ -84,7 +91,9 @@ self.addEventListener('fetch', (event) => {
 });
 
 async function fetchAndCache(request) {
-  const response = await fetch(request);
+  // 'no-cache' revalidates with the server: otherwise the browser's HTTP cache
+  // can serve a stale app.js next to a fresh index.html.
+  const response = await fetch(request, { cache: 'no-cache' });
   if (response.ok && response.type === 'basic') {
     const copy = response.clone();
     caches.open(CACHE).then((cache) => cache.put(request, copy));

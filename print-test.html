@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#141210">
+  <title>Test d'impression - Le P'tit Booth</title>
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <style>
+    :root { --bg: #141210; --raised: #1e1b18; --line: #3a342d; --text: #f3ede3; --dim: #a89e90; --accent: #c9a96e; --ink: #1a150e; --ok: #8fbf8a; --danger: #e07a6a; }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
+    main { max-width: 640px; margin: 0 auto; display: grid; gap: 14px; }
+    h1 { margin: 0; font-size: 22px; }
+    p { margin: 0; }
+    .dim { color: var(--dim); font-size: 14px; }
+    button { font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-height: 44px; cursor: pointer; }
+    button:disabled { opacity: 0.45; cursor: default; }
+    .primary { background: var(--accent); border-color: var(--accent); color: var(--ink); font-weight: 600; }
+    .profile { background: var(--raised); border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: grid; gap: 8px; }
+    .profile.active { border-color: var(--accent); }
+    .profile .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .profile .actions button { flex: 1 1 130px; }
+    .result { font-size: 13px; color: var(--dim); overflow-wrap: anywhere; }
+    .result.error { color: var(--danger); }
+    pre { margin: 0; padding: 10px; max-height: 260px; overflow: auto; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Test d'impression</h1>
+    <p class="dim">Chaque réglage imprime une mire de 5 cm, avec son nom en haut et « FIN » en bas. Un bon réglage donne une mire complète, avec des traits tous les 3 mm et une diagonale sans cassure. Commencez par le premier.</p>
+    <button class="primary" id="connect" type="button">Connecter l'imprimante</button>
+    <p class="dim" id="status">Non connectée.</p>
+    <div id="profiles" style="display: grid; gap: 10px"></div>
+    <button id="copy" type="button">Copier le journal</button>
+    <pre id="log"></pre>
+  </main>
+
+  <script type="module">
+    import { BoothPrinter, PRINT_PROFILES, isIOS, saveProfile } from './js/printer.js';
+    import { encodeBlackPixels } from './vendor/pocketprinter5890/index.js';
+
+    const $ = (id) => document.getElementById(id);
+    const WIDTH = 384;
+    const HEIGHT = 400; // 50 mm
+    const BAND = 24; // Lines per raster band: a lost chunk shows from one tick to the next.
+    // Tried first: most likely to work on iOS.
+    const ORDER = ['response180', 'response100', 'paced100', 'response20', 'paced20', 'standard'];
+
+    const printer = new BoothPrinter({ onStatus: showStatus });
+    let saved = printer.profileName;
+    let busy = false;
+
+    function log(line) {
+      $('log').textContent += `${line}\n`;
+      $('log').scrollTop = $('log').scrollHeight;
+    }
+
+    function showStatus(status) {
+      $('status').textContent = status.connected
+        ? `Connectée : ${status.name ?? 'imprimante'}${status.battery ? `, batterie ${status.battery} %` : ''}.`
+        : 'Non connectée.';
+      refresh();
+    }
+
+    function refresh() {
+      for (const button of document.querySelectorAll('[data-print]')) button.disabled = busy || !printer.isConnected;
+      for (const card of document.querySelectorAll('.profile')) card.classList.toggle('active', card.dataset.name === saved);
+      $('connect').disabled = busy;
+    }
+
+    /** A test pattern on which lost rows or shifted bytes are easy to see. */
+    function pattern(name) {
+      const canvas = document.createElement('canvas');
+      canvas.width = WIDTH;
+      canvas.height = HEIGHT;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+      ctx.fillStyle = '#000';
+      ctx.strokeStyle = '#000';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(1, 1, WIDTH - 2, HEIGHT - 2);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(WIDTH, HEIGHT);
+      ctx.stroke();
+      ctx.font = '600 15px Arial, sans-serif';
+      for (let y = 0; y < HEIGHT; y += BAND) {
+        ctx.fillRect(0, y, y % (BAND * 4) === 0 ? 40 : 20, 2);
+        if (y > 0 && y % (BAND * 4) === 0) ctx.fillText(`${y / 8} mm`, 46, y + 6);
+      }
+      ctx.font = '700 26px Arial, sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(name, WIDTH - 12, 32);
+      ctx.fillText('FIN', WIDTH - 12, HEIGHT - 14);
+      const { data } = ctx.getImageData(0, 0, WIDTH, HEIGHT);
+      const pixels = new Array(WIDTH * HEIGHT);
+      for (let i = 0; i < pixels.length; i += 1) pixels[i] = data[i * 4] < 128;
+      return encodeBlackPixels(pixels, WIDTH, HEIGHT);
+    }
+
+    async function runTest(name, result) {
+      busy = true;
+      refresh();
+      printer.useProfile(name);
+      result.className = 'result';
+      result.textContent = 'Impression…';
+      const start = performance.now();
+      let outcome = 'ok';
+      try {
+        await printer.print(pattern(name), 0);
+      } catch (error) {
+        outcome = `ERREUR ${error?.name ?? ''} ${error?.message ?? error}`;
+        result.classList.add('error');
+      }
+      const seconds = ((performance.now() - start) / 1000).toFixed(1);
+      const { writes, bytes, rejections, creditFrames, creditTimeouts } = printer.stats;
+      const used = printer.profileName === name ? name : `${name} remplacé par ${printer.profileName}`;
+      const line = `${used}: ${outcome}, ${seconds} s, ${writes} envois, ${bytes} octets, ${rejections} rejets, `
+        + `${creditFrames} crédits, ${creditTimeouts} attentes dépassées`
+        + `${printer.printer.useFlowControl ? '' : ', crédits ignorés'}`;
+      result.textContent = line;
+      log(line);
+      busy = false;
+      refresh();
+    }
+
+    for (const name of ORDER) {
+      const card = document.createElement('section');
+      card.className = 'profile';
+      card.dataset.name = name;
+      const title = document.createElement('strong');
+      title.textContent = PRINT_PROFILES[name].label;
+      const actions = document.createElement('div');
+      actions.className = 'actions';
+      const print = document.createElement('button');
+      print.type = 'button';
+      print.dataset.print = name;
+      print.textContent = 'Imprimer la mire';
+      const keep = document.createElement('button');
+      keep.type = 'button';
+      keep.textContent = "Utiliser dans l'app";
+      const result = document.createElement('p');
+      result.className = 'result';
+      print.addEventListener('click', () => runTest(name, result));
+      keep.addEventListener('click', () => {
+        saved = name;
+        saveProfile(name);
+        log(`Réglage retenu pour l'app : ${name}`);
+        refresh();
+      });
+      actions.append(print, keep);
+      card.append(title, actions, result);
+      $('profiles').append(card);
+    }
+
+    $('connect').addEventListener('click', async () => {
+      if (!BoothPrinter.isSupported) {
+        log('Bluetooth indisponible dans ce navigateur (sur iPhone : Safari avec beacio activé pour ce site).');
+        return;
+      }
+      try {
+        const device = await printer.connect();
+        const { properties } = printer.transport.writeCharacteristic;
+        log(`Connecté : ${device.name}`);
+        log(`Écriture avec réponse : ${properties?.write}, sans réponse : ${properties?.writeWithoutResponse}`);
+      } catch (error) {
+        log(`Connexion impossible : ${error?.name ?? ''} ${error?.message ?? error}`);
+      }
+      refresh();
+    });
+
+    $('copy').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText($('log').textContent);
+        $('copy').textContent = 'Journal copié';
+      } catch {
+        // Clipboard refused: the log stays selectable on the page.
+        $('copy').textContent = 'Copie refusée : sélectionnez le journal';
+      }
+    });
+
+    log(navigator.userAgent);
+    log(`iOS : ${isIOS()}, réglage actuel : ${saved}`);
+    refresh();
+  </script>
+</body>
+</html>

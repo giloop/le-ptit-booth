@@ -4,6 +4,8 @@
 // (text must stay crisp). Both are merged into one 1-bit bitmap, 384 dots wide.
 
 import { encodeBlackPixels } from '../vendor/pocketprinter5890/protocol/raster.js';
+import { PLOTTER_MODES, plotPhoto } from './plotter.js';
+import { plotterParams } from './settings.js';
 
 export const PRINT_WIDTH = 384;
 const PHOTO_HEIGHT = 512;
@@ -18,12 +20,26 @@ const PAPER = [251, 250, 246];
 /**
  * @param {HTMLCanvasElement} cutout  RGBA photo, transparent background, 3:4.
  * @param {object} settings
+ * @param {object} [options]
+ * @param {{ x: number, y: number, width: number, height: number }[]} [options.faces]
+ *   Face-and-hair regions (see faces.js), where some renderings gather detail.
+ * @param {HTMLCanvasElement} [options.lines]  Line art of `cutout` (see
+ *   sketch.js), needed by the "sketch" rendering.
  * @returns {{ bitmap: import('../vendor/pocketprinter5890/protocol/raster.js').MonochromeBitmap, preview: HTMLCanvasElement, foreground: number }}
  *   `foreground` is the share of the photo detected as people, 0 to 1.
  */
-export function composeTicket(cutout, settings, date = new Date()) {
+export function composeTicket(cutout, settings, { faces = [], lines = null, date = new Date() } = {}) {
   const gray = photoGray(cutout, settings);
-  const photo = ditherPhoto(gray, settings.dither);
+  let photo;
+  if (settings.dither === 'sketch') {
+    if (!lines) throw new Error('Le croquis n’est pas encore dessiné.');
+    photo = sketchPhoto(lines, plotterParams.sketch);
+  } else if (PLOTTER_MODES.includes(settings.dither)) {
+    photo = plotPhoto(gray, settings.dither, plotterParams[settings.dither], faces);
+  } else {
+    photo = ditherPhoto(gray, settings.dither);
+  }
+  photo = trimTop(photo);
   const banner = renderBanner(settings, date);
 
   const height = photo.height + banner.height;
@@ -131,6 +147,9 @@ function sharpen(gray, width, height, amount) {
 }
 
 function ditherPhoto({ gray, width, height }, mode) {
+  // No dithering: a plain threshold, flat black and white like a photocopy.
+  if (mode === 'none') return { pixels: Array.from(gray, (v) => v < 128), width, height };
+
   const buffer = Float32Array.from(gray);
   const pixels = new Array(width * height);
   // [dx, dy, weight]
@@ -154,7 +173,47 @@ function ditherPhoto({ gray, width, height }, mode) {
     }
   }
 
-  return trimTop({ pixels, width, height });
+  return { pixels, width, height };
+}
+
+/**
+ * Line art to printer dots: grey strokes darker than `threshold` (0 to 1)
+ * turn black, then grow by `bold` dots for the thermal paper.
+ */
+function sketchPhoto(lines, { threshold, bold }) {
+  const width = PRINT_WIDTH;
+  const height = PHOTO_HEIGHT;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(lines, 0, 0, width, height);
+  const { data } = ctx.getImageData(0, 0, width, height);
+
+  let pixels = new Array(width * height);
+  const cut = threshold * 255;
+  for (let i = 0; i < pixels.length; i += 1) pixels[i] = data[i * 4] < cut;
+
+  const radius = Math.round(bold);
+  if (radius > 0) {
+    const grown = new Array(pixels.length).fill(false);
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        if (!pixels[y * width + x]) continue;
+        for (let dy = -radius; dy <= radius; dy += 1) {
+          const yy = y + dy;
+          if (yy < 0 || yy >= height) continue;
+          for (let dx = -radius; dx <= radius; dx += 1) {
+            const xx = x + dx;
+            if (xx >= 0 && xx < width && dx * dx + dy * dy <= radius * radius) grown[yy * width + xx] = true;
+          }
+        }
+      }
+    }
+    pixels = grown;
+  }
+  return { pixels, width, height };
 }
 
 /** Removes empty paper above the heads, keeping a small margin. */

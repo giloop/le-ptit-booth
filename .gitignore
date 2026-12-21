@@ -10,6 +10,7 @@ desktop.ini
 .idea/
 *.swp
 *~
+dev/
 
 # Claude Code local settings
 .claude/settings.local.json

@@ -9,11 +9,58 @@ export const defaults = {
   removeBackground: true,
   matteModel: 'selfie',
   countdown: 3,
-  brightness: 10,
-  contrast: 15,
-  dither: 'atkinson',
+  brightness: 20,
+  contrast: 25,
+  dither: 'floyd',
   density: 0,
   facingMode: 'user',
+};
+
+/**
+ * Parameters of the drawn renderings picked in "Tramage" (plotterfun styles
+ * and the sketch). They are not in the settings sheet: tweak them here, or
+ * with the tuning bench in dev/. Lengths are in printer dots (8 dots = 1 mm),
+ * the photo is 384 × 512 dots.
+ */
+export const plotterParams = {
+  // Line art drawn by the "Informative Drawings" model (sketch.js).
+  sketch: {
+    resolution: 384,   // model input width, in pixels (slower when larger)
+    threshold: 0.7,    // grey strokes darker than this turn black (0 to 1)
+    bold: 0,           // thickens the strokes by this many dots
+  },
+  // Weighted Voronoi stippling, drawn as the triangle mesh joining the points.
+  delaunay: {
+    points: 2000,
+    iterations: 300,
+    gamma: .5,
+    lineWidth: 1,
+    faceShare: 0.8,    // share of the points on the faces and hair, when found (0 = off)
+  },
+  // One spiral from the centre, squiggling where the photo is dark.
+  spiral: {
+    turns: 75,        // number of turns (sets the spacing between rings)
+    amplitude: 0.9,    // squiggle height, 1 = touches the next ring
+    wavelength: 10,     // squiggle period along the spiral
+    step: 0.4,         // sampling step along the spiral
+    blank: 0.04,       // the pen lifts where darkness is under this (0 to 1)
+    lineWidth: 1.2,
+  },
+  // Dots on a rotated grid, like printed newspapers.
+  halftone: {
+    cellSize: 6,       // grid pitch
+    angle: 45,         // grid rotation, degrees
+    dotScale: 1.2,     // 1 = black dots just fill the cell width
+  },
+  // Horizontal lines whose waves get tighter where the photo is dark.
+  longwave: {
+    lines: 56,         // number of lines
+    frequency: 0.25,   // waves per dot on black areas
+    amplitude: 0.9,    // wave height, 1 = touches the next line
+    step: 0.5,         // sampling step along the line
+    blank: 0.04,       // the pen lifts where darkness is under this (0 to 1)
+    lineWidth: 1.2,
+  },
 };
 
 export function loadSettings() {
@@ -25,6 +72,8 @@ export function loadSettings() {
     // Settings saved before the matting switch carry the old "medium" density
     // default: move them once to the new, lighter one.
     if (!('removeBackground' in stored)) delete stored.density;
+    // The stipples rendering is gone.
+    if (stored.dither === 'stipples') delete stored.dither;
     return { ...defaults, ...stored };
   } catch {
     return { ...defaults };

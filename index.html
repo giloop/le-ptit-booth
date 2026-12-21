@@ -20,7 +20,7 @@
           <span id="printer-label">Imprimante</span>
         </button>
         <button class="icon-btn" id="settings-btn" type="button" aria-label="Réglages">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Zm8.6-2.6.1-.9-.1-.9 2-1.6-2-3.4-2.4.9a8 8 0 0 0-1.6-.9L16.2 3h-4l-.4 2.5c-.6.2-1.1.5-1.6.9l-2.4-.9-2 3.4 2 1.6-.1.9.1.9-2 1.6 2 3.4 2.4-.9c.5.4 1 .7 1.6.9l.4 2.5h4l.4-2.5c.6-.2 1.1-.5 1.6-.9l2.4.9 2-3.4-2-1.6Z"/></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.28 14.47c-4.08 0-4.18-5.88 0-5.93 3.85-0.05 4.14 5.93 0 5.93zm6.32-1.57c0.14-0.61 0.07-1.19 0-1.8l2-1.6-2-3.4-2.21 0.51c-0.37-0.6-1.31-1.05-1.92-1.19l-0.27-2.42h-4l-0.4 2.5c-0.6 0.2-1.2 0.63-1.7 1.03l-2.3-1.03-2 3.4 2 1.6c-0.14 0.61-0.07 1.19 0 1.8l-2 1.6 2 3.4 2.4-0.9c0.5 0.4 1 0.7 1.6 0.9l0.4 2.5h4l0.4-2.5c0.6-0.2 1.1-0.5 1.6-0.9l1.95 0.9 2.16-3.24z"/></svg>
         </button>
       </div>
     </header>
@@ -44,7 +44,7 @@
       <section class="view view-result">
         <div class="ticket-wrap">
           <div class="ticket" id="ticket">
-            <canvas id="ticket-canvas" width="384" height="600"></canvas>
+            <img id="ticket-img" alt="Aperçu du ticket">
           </div>
           <div class="busy" id="busy">
             <div class="spinner"></div>
@@ -138,6 +138,12 @@
           <select name="dither">
             <option value="atkinson">Atkinson (net)</option>
             <option value="floyd">Floyd-Steinberg (doux)</option>
+            <option value="none">Aucun (noir et blanc pur)</option>
+            <option value="sketch">Croquis (IA, 40 Mo)</option>
+            <option value="delaunay">Delaunay (triangles)</option>
+            <option value="spiral">Spirale</option>
+            <option value="halftone">Similigravure (trame de points)</option>
+            <option value="longwave">Ondes longues</option>
           </select>
         </label>
       </fieldset>
@@ -166,6 +172,15 @@
         <button class="btn btn-ghost" value="no">Non</button>
         <button class="btn btn-primary" value="yes" autofocus>Oui</button>
       </div>
+      <label class="density">Densité d'impression
+        <input id="reprint-density" type="range" min="0" max="2" step="1" list="density-steps">
+        <span class="density-steps" aria-hidden="true"><span>Clair</span><span>Moyen</span><span>Foncé</span></span>
+      </label>
+      <datalist id="density-steps">
+        <option value="0"></option>
+        <option value="1"></option>
+        <option value="2"></option>
+      </datalist>
     </form>
   </dialog>
 

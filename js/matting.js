@@ -3,7 +3,7 @@
 
 import { ImageSegmenter } from '../vendor/mediapipe/vision_bundle.esm.js';
 
-const WASM_FILES = {
+export const WASM_FILES = {
   wasmLoaderPath: new URL('../vendor/mediapipe/wasm/vision_wasm_internal.js', import.meta.url).href,
   wasmBinaryPath: new URL('../vendor/mediapipe/wasm/vision_wasm_internal.wasm', import.meta.url).href,
 };
@@ -115,7 +115,7 @@ async function createSegmenter(model, delegate, maskIndex) {
   return created;
 }
 
-async function fetchWithProgress(url, onProgress) {
+export async function fetchWithProgress(url, onProgress) {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`${response.status} ${url}`);
   const total = Number(response.headers.get('content-length')) || 0;
