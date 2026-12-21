@@ -53,6 +53,42 @@ const MAX_GAP_MS = 50;
 const CREDIT_TIMEOUT_MS = 3000;
 const CREDIT_TIMEOUTS_BEFORE_GIVING_UP = 2;
 
+// The printer sometimes crashes in the middle of a ticket. This bounds the time
+// without any progress, not the whole job: a healthy slow print may take longer.
+const STALL_TIMEOUT_MS = 10000;
+
+/** A print in progress: fails when the printer goes away or stops responding. */
+class PrintJob {
+  constructor() {
+    this.failed = new Promise((_, reject) => { this.reject = reject; });
+    this.failed.catch(() => {}); // Also reported through guard().
+    this.progress();
+  }
+
+  /** Something got through: restart the stall timer. */
+  progress() {
+    clearTimeout(this.timer);
+    if (this.error) return;
+    this.timer = setTimeout(() => this.fail('stalled', 'l’imprimante ne répond plus'), STALL_TIMEOUT_MS);
+  }
+
+  fail(code, message) {
+    if (this.error) return;
+    this.error = Object.assign(new Error(message), { code });
+    clearTimeout(this.timer);
+    this.reject(this.error);
+  }
+
+  /** Waits for `promise`, unless the job fails first. */
+  guard(promise) {
+    return Promise.race([this.failed, promise]);
+  }
+
+  end() {
+    clearTimeout(this.timer);
+  }
+}
+
 function isRateError(error) {
   return /rate|exceed|busy|in progress|queue/i.test(String(error?.message ?? error));
 }
@@ -112,7 +148,10 @@ class PacedBluetoothTransport extends WebBluetoothTransport {
 }
 
 export class BoothPrinter {
-  constructor({ onStatus, onProgress } = {}) {
+  constructor({ onStatus, onProgress, onConnectionLost } = {}) {
+    this.onConnectionLost = onConnectionLost ?? (() => {});
+    this.job = null;
+    this.infoRead = Promise.resolve();
     this.onStatus = onStatus ?? (() => {});
     this.onProgress = onProgress ?? (() => {});
     this.name = null;
@@ -124,11 +163,16 @@ export class BoothPrinter {
         if (response.kind === 'credit') this.transport.stats.creditFrames += 1;
       },
       onDisconnect: () => {
+        // `name` is already cleared when we asked for the disconnection.
+        const lost = this.name !== null;
         this.name = null;
+        this.job?.fail('disconnected', 'connexion à l’imprimante perdue');
         this.onStatus(this.status);
+        if (lost) this.onConnectionLost();
       },
     });
     this.limitCreditWait();
+    this.guardJob();
     this.useProfile(storedProfile());
   }
 
@@ -147,6 +191,21 @@ export class BoothPrinter {
       if (stats.creditFrames === 0 && stats.creditTimeouts >= CREDIT_TIMEOUTS_BEFORE_GIVING_UP) {
         flow.enabled = false;
       }
+    };
+  }
+
+  /** Makes every wait of the job in progress end when that job fails. */
+  guardJob() {
+    const { flow } = this.printer;
+    const acquire = flow.acquire.bind(flow);
+    flow.acquire = (size) => (this.job ? this.job.guard(acquire(size)) : acquire(size));
+    const write = this.transport.write.bind(this.transport);
+    this.transport.write = async (bytes) => {
+      const { job } = this;
+      if (!job) return write(bytes);
+      if (job.error) throw job.error;
+      await job.guard(write(bytes));
+      job.progress();
     };
   }
 
@@ -185,11 +244,12 @@ export class BoothPrinter {
     this.name = device.name;
     this.onStatus(this.status);
     // Battery and firmware arrive asynchronously through onInfo.
-    this.printer.readDeviceInformation().catch((error) => console.warn('Device info failed', error));
+    this.infoRead = this.printer.readDeviceInformation().catch((error) => console.warn('Device info failed', error));
     return device;
   }
 
   async disconnect() {
+    this.name = null;
     if (this.isConnected) await this.printer.disconnect();
   }
 
@@ -198,6 +258,25 @@ export class BoothPrinter {
     if (this.transport.profile.response && !this.supportsResponse) this.useProfile('paced100');
     this.printer.flow.enabled = true;
     this.transport.stats = newStats();
-    await this.printer.printBitmap(bitmap, { density, trailingFeedDots: 100 });
+    const job = new PrintJob();
+    this.job = job;
+    try {
+      // Right after connecting, the information commands are still being sent:
+      // they must not land in the middle of the ticket.
+      await job.guard(this.infoRead);
+      await this.printer.printBitmap(bitmap, { density, trailingFeedDots: 100 });
+    } catch (error) {
+      console.warn('Print interrupted', error?.code ?? error, this.stats);
+      // Forget the abandoned credit waits, so they can't take credits from the next job.
+      const { flow } = this.printer;
+      flow.credits = 0;
+      for (const wake of flow.waiters.splice(0)) wake();
+      // Half a ticket was sent: start again from a fresh connection.
+      if (error?.code === 'stalled') this.disconnect().catch(() => {});
+      throw error;
+    } finally {
+      job.end();
+      this.job = null;
+    }
   }
 }

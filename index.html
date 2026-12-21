@@ -96,10 +96,8 @@
 
       <fieldset>
         <legend>Bannière</legend>
-        <label>Titre
-          <input name="title" type="text" maxlength="40" placeholder="Le mariage de Léa &amp; Tom">
-        </label>
-        <label>Sous-titre
+        <input name="title" type="text" maxlength="40" placeholder="Le mariage de Léa &amp; Tom" aria-label="Titre">
+        <label class="row">Sous-titre
           <input name="subtitle" type="text" maxlength="60" placeholder="Merci d'être venus !">
         </label>
         <label class="switch">
@@ -114,13 +112,13 @@
           <input name="removeBackground" type="checkbox">
           <span>Détourer (supprimer l'arrière-plan)</span>
         </label>
-        <label>Modèle de détourage
+        <label class="row">Modèle
           <select name="matteModel">
             <option value="selfie">Rapide (250 Ko)</option>
             <option value="multiclass">Précis, cheveux (16 Mo)</option>
           </select>
         </label>
-        <label>Compte à rebours
+        <label class="row">Décompte
           <select name="countdown">
             <option value="0">Aucun</option>
             <option value="3">3 secondes</option>
@@ -128,13 +126,15 @@
             <option value="10">10 secondes</option>
           </select>
         </label>
-        <label>Luminosité <output name="brightnessOut"></output>
+        <label class="row">Luminosité
           <input name="brightness" type="range" min="-60" max="60" step="5">
+          <output name="brightnessOut"></output>
         </label>
-        <label>Contraste <output name="contrastOut"></output>
+        <label class="row">Contraste
           <input name="contrast" type="range" min="-50" max="80" step="5">
+          <output name="contrastOut"></output>
         </label>
-        <label>Tramage
+        <label class="row">Tramage
           <select name="dither">
             <option value="atkinson">Atkinson (net)</option>
             <option value="floyd">Floyd-Steinberg (doux)</option>
@@ -150,7 +150,7 @@
 
       <fieldset>
         <legend>Imprimante</legend>
-        <label>Densité d'impression
+        <label class="row">Densité
           <select name="density">
             <option value="0">Claire</option>
             <option value="1">Moyenne</option>
@@ -160,7 +160,7 @@
         <button class="btn btn-ghost btn-block" id="disconnect-btn" type="button">Déconnecter l'imprimante</button>
       </fieldset>
 
-      <p class="sheet-note">Chrome sur Android · imprimante Lidl 5890 · fonctionne hors ligne après le premier chargement.</p>
+      <p class="sheet-note"><span id="platform"></span>imprimante Lidl 5890 · fonctionne hors ligne après le 1er chargement.</p>
     </form>
   </dialog>
 
@@ -168,6 +168,7 @@
   <dialog class="sheet confirm" id="reprint">
     <form method="dialog">
       <p class="confirm-text">Voulez-vous imprimer un autre ticket ?</p>
+      <p class="confirm-warning" id="reprint-offline" hidden>Connexion à l'imprimante perdue. Rallumez-la avant de réimprimer.</p>
       <div class="confirm-actions">
         <button class="btn btn-ghost" value="no">Non</button>
         <button class="btn btn-primary" value="yes" autofocus>Oui</button>

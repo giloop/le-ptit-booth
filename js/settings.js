@@ -8,7 +8,7 @@ export const defaults = {
   showDate: true,
   removeBackground: true,
   matteModel: 'selfie',
-  countdown: 3,
+  countdown: 0,
   brightness: 20,
   contrast: 25,
   dither: 'floyd',

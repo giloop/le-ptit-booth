@@ -60,7 +60,7 @@ function showDensityText() {
   slider.setAttribute('aria-valuetext', ['Clair', 'Moyen', 'Foncé'][slider.value]);
 }
 
-// Same setting as "Densité d'impression" in the settings sheet.
+// Same setting as "Densité" in the settings sheet.
 $('reprint-density').addEventListener('input', (event) => {
   settings.density = Number(event.target.value);
   $('settings-form').elements.density.value = settings.density;
@@ -89,6 +89,11 @@ function downloadTicket(canvas) {
 
 const printer = new BoothPrinter({
   onStatus: renderPrinterStatus,
+  // While printing, the message of the failed print replaces this one.
+  onConnectionLost: () => {
+    if ($('reprint').open) return; // The dialog says it itself.
+    toast('Connexion à l’imprimante perdue. Vérifiez qu’elle est allumée, puis touchez « Connecter ».', { error: true, duration: 8000 });
+  },
   onProgress: (fraction) => {
     $('print-progress').firstElementChild.style.width = `${Math.round(fraction * 100)}%`;
   },
@@ -97,6 +102,7 @@ const printer = new BoothPrinter({
 function renderPrinterStatus({ connected, battery }) {
   const chip = $('printer-chip');
   chip.dataset.connected = String(connected);
+  $('reprint-offline').hidden = connected;
   $('printer-label').textContent = connected
     ? battery !== undefined ? `Imprimante · ${battery}%` : 'Imprimante'
     : 'Connecter';
@@ -324,7 +330,9 @@ async function printTicket() {
     return true;
   } catch (error) {
     console.error(error);
-    toast(`Échec de l'impression : ${error.message ?? error}`, { error: true, duration: 5000 });
+    toast(['stalled', 'disconnected'].includes(error?.code)
+      ? `Impression interrompue : ${error.message}. Rallumez l’imprimante si besoin, puis touchez « Imprimer ».`
+      : `Échec de l'impression : ${error.message ?? error}`, { error: true, duration: 8000 });
     setState('preview');
     return false;
   }
@@ -360,6 +368,21 @@ bindSettingsForm($('settings-form'), settings, (name) => {
     else renderTicket().catch(renderFailed);
   }
 });
+
+/** "Chrome / Windows", for the note under the settings; '' when unknown. */
+function platformName() {
+  const ua = navigator.userAgent;
+  const find = (names) => names.find(([pattern]) => pattern.test(ua))?.[1];
+  const browser = find([[/Edg/, 'Edge'], [/OPR\//, 'Opera'], [/SamsungBrowser/, 'Samsung Internet'],
+    [/Firefox|FxiOS/, 'Firefox'], [/Chrome|CriOS/, 'Chrome'], [/Safari/, 'Safari']]);
+  const system = isIOS()
+    ? (/iPhone/.test(ua) ? 'iPhone' : 'iPad')
+    : find([[/Android/, 'Android'], [/Windows/, 'Windows'], [/Mac OS/, 'Mac'], [/CrOS/, 'ChromeOS'], [/Linux/, 'Linux']]);
+  return [browser, system].filter(Boolean).join(' / ');
+}
+
+const platform = platformName();
+if (platform) $('platform').textContent = `${platform} · `;
 
 $('settings-btn').addEventListener('click', () => $('settings').showModal());
 $('settings').addEventListener('click', (event) => {
