@@ -39,8 +39,22 @@
     <pre id="log"></pre>
   </main>
 
+  <script>
+    // No console on a phone: errors go to the log, and under the button.
+    (() => {
+      const show = (message) => {
+        const line = `Erreur : ${message}`;
+        document.getElementById('log').textContent += `${line}\n`;
+        const status = document.getElementById('status');
+        status.textContent = line;
+        status.classList.add('error');
+      };
+      addEventListener('error', (event) => show(event.message || 'script'));
+      addEventListener('unhandledrejection', (event) => show(event.reason?.message ?? event.reason));
+    })();
+  </script>
   <script type="module">
-    import { BoothPrinter, PRINT_PROFILES, isIOS, saveProfile } from './js/printer.js';
+    import { BoothPrinter, CHOOSER_HINT_MS, PRINT_PROFILES, chooserHint, isIOS, isStandalone, saveProfile, unsupportedMessage } from './js/printer.js';
     import { encodeBlackPixels } from './vendor/pocketprinter5890/index.js';
 
     const $ = (id) => document.getElementById(id);
@@ -48,7 +62,7 @@
     const HEIGHT = 400; // 50 mm
     const BAND = 24; // Lines per raster band: a lost chunk shows from one tick to the next.
     // Tried first: most likely to work on iOS.
-    const ORDER = ['response180', 'response100', 'paced100', 'response20', 'paced20', 'standard'];
+    const ORDER = ['window4', 'window2', 'response180', 'response100', 'paced100', 'response20', 'paced20', 'standard'];
 
     const printer = new BoothPrinter({ onStatus: showStatus });
     let saved = printer.profileName;
@@ -64,15 +78,6 @@
       $('status').textContent = message;
       $('status').classList.toggle('error', error);
       log(message);
-    }
-
-    function unsupportedMessage() {
-      if (!window.isSecureContext) {
-        return `Bluetooth indisponible : cette adresse (${location.origin}) n'est pas sécurisée. Ouvrez la page en https.`;
-      }
-      return isIOS()
-        ? 'Bluetooth indisponible : ouvrez la page dans Safari, avec l’extension beacio activée et autorisée pour ce site, puis rechargez.'
-        : 'Bluetooth indisponible dans ce navigateur : utilisez Chrome ou Edge.';
     }
 
     function showStatus(status) {
@@ -135,10 +140,11 @@
         result.classList.add('error');
       }
       const seconds = ((performance.now() - start) / 1000).toFixed(1);
-      const { writes, bytes, rejections, creditFrames, creditTimeouts } = printer.stats;
+      const { writes, bytes, rejections, creditFrames, creditTimeouts, credits, inFlightMax, windowTimeouts } = printer.stats;
       const used = printer.profileName === name ? name : `${name} remplacé par ${printer.profileName}`;
       const line = `${used}: ${outcome}, ${seconds} s, ${writes} envois, ${bytes} octets, ${rejections} rejets, `
-        + `${creditFrames} crédits, ${creditTimeouts} attentes dépassées`
+        + `${creditFrames} crédits (${credits} paquets), ${creditTimeouts + windowTimeouts} attentes dépassées, `
+        + `${inFlightMax} en attente au plus`
         + `${printer.printer.useFlowControl ? '' : ', crédits ignorés'}`;
       result.textContent = line;
       log(line);
@@ -182,6 +188,7 @@
       }
       $('connect').disabled = true;
       connectionMessage('Connexion…');
+      const hint = setTimeout(() => connectionMessage(chooserHint(), { error: true }), CHOOSER_HINT_MS);
       try {
         const device = await printer.connect();
         const properties = printer.transport.writeCharacteristic?.properties;
@@ -189,6 +196,8 @@
         log(`Écriture avec réponse : ${properties?.write}, sans réponse : ${properties?.writeWithoutResponse}`);
       } catch (error) {
         connectionMessage(`Connexion impossible : ${error?.name ?? ''} ${error?.message ?? error}`, { error: true });
+      } finally {
+        clearTimeout(hint);
       }
       refresh();
     });
@@ -205,7 +214,7 @@
 
     log(navigator.userAgent);
     log(`iOS : ${isIOS()}, réglage actuel : ${saved}`);
-    log(`Adresse sécurisée : ${window.isSecureContext}, Bluetooth : ${BoothPrinter.isSupported}`);
+    log(`Adresse sécurisée : ${window.isSecureContext}, Bluetooth : ${BoothPrinter.isSupported}, écran d'accueil : ${isStandalone()}`);
     refresh();
   </script>
 </body>

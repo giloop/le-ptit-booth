@@ -3,7 +3,7 @@ import { detectFaces, loadFaceDetector } from './faces.js';
 import { loadModel, removeBackground } from './matting.js';
 import { drawLines, isSketchModelLoaded, loadSketchModel } from './sketch.js';
 import { composeTicket } from './ticket.js';
-import { BoothPrinter, isIOS } from './printer.js';
+import { BoothPrinter, CHOOSER_HINT_MS, chooserHint, isIOS, unsupportedMessage } from './printer.js';
 import { loadSettings, saveSettings, bindSettingsForm, plotterParams } from './settings.js';
 
 const $ = (id) => document.getElementById(id);
@@ -110,26 +110,30 @@ function renderPrinterStatus({ connected, battery }) {
 
 async function connectPrinter() {
   if (!BoothPrinter.isSupported) {
-    toast(isIOS()
-      ? 'Bluetooth indisponible : sur iPhone, ouvrez la page dans Safari avec l’extension beacio (beacio.com) activée pour ce site.'
-      : 'Bluetooth indisponible : ouvrez la page dans Chrome sur Android.', { error: true, duration: 8000 });
+    toast(unsupportedMessage(), { error: true, duration: 8000 });
     return false;
   }
   const chip = $('printer-chip');
   chip.dataset.connected = 'busy';
   $('printer-label').textContent = 'Connexion…';
+  // Some browsers neither open the chooser nor answer: say so instead of waiting silently.
+  const hint = setTimeout(() => toast(chooserHint(), { error: true, duration: 10000 }), CHOOSER_HINT_MS);
   try {
     await printer.connect();
     toast('Imprimante connectée');
     return true;
   } catch (error) {
     renderPrinterStatus(printer.status);
-    // The user closed the device chooser: not an error worth shouting about.
-    if (error?.name !== 'NotFoundError') {
+    // NotFoundError: the chooser was closed, or found nothing to pick.
+    if (error?.name === 'NotFoundError') {
+      toast('Aucune imprimante choisie. Si elle n’apparaît pas : allumez-la, et déconnectez-la de tout autre appareil.', { duration: 6000 });
+    } else {
       console.error(error);
       toast(`Connexion impossible : ${error.message ?? error}`, { error: true, duration: 5000 });
     }
     return false;
+  } finally {
+    clearTimeout(hint);
   }
 }
 
@@ -340,7 +344,9 @@ async function printTicket() {
 
 $('print-btn').addEventListener('click', async () => {
   if (!lastTicket || app.dataset.state !== 'preview') return;
-  downloadTicket(lastTicket.preview);
+  // On iOS, the download asks for confirmation and can keep the printer chooser
+  // from opening; a long press on the preview saves it to Photos instead.
+  if (!isIOS()) downloadTicket(lastTicket.preview);
 
   while (await printTicket()) {
     await sleep(800);
